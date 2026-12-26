@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>🐄 Корова-прыгун</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: #0d1520;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  #wrap {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 50% 0%, #2b4a6b 0%, #101a26 70%);
+  }
+  canvas {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 14px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .65);
+    touch-action: none;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="480" height="720"></canvas></div>
+
+<script>
+(() => {
+'use strict';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;
+const H = canvas.height;
+
+/* ================= ПАРАМЕТРЫ ================= */
+const GRAV    = 0.55;    // гравитация
+const JUMP    = -14.2;   // сила прыжка
+const ACC     = 1.0;     // ускорение бега
+const MAXVX   = 6.2;     // макс. скорость
+const FRICT   = 0.80;    // трение
+const MAXFALL = 20;
+
+/* ================= СОСТОЯНИЕ ================= */
+let state = 'ready';           // ready | playing | over
+let platforms = [];
+let clouds = [];
+let cow = null;
+let score = 0, best = 0;
+let scrollSpeed = 1;
+let shakeT = 0;
+let tick = 0;
+let jumpQueued = false;
+const keys = {};
+let touchAim = 0;              // -1 … 1 — насколько палец смещён от центра (плавное руление)
+let touchActive = false;       // палец сейчас на экране
+
+/* ================= СОЗДАНИЕ ================= */
+function makePlatform(y) {
+  const w = 90 + Math.random() * 55;
+  return {
+    x: 14 + Math.random() * (W - w - 28),
+    y: y,
+    w: w,
+    h: 16
+  };
+}
+
+function init() {
+  platforms = [];
+  clouds = [];
+
+  cow = {
+    x: W / 2 - 23,
+    y: 0,
+    w: 46,
+    h: 48,
+    vx: 0,
+    vy: 0,
+    face: 1,
+    plat: null,
+    animPhase: 0,
+    blink: 0,
+    blinkT: 60
+  };
+
+  score = 0;
+  scrollSpeed = 1.0;
+  tick = 0;
+  shakeT = 0;
+  jumpQueued = false;
+  touchAim = 0;
+  touchActive = false;
+
+  // стартовая платформа
+  const sp = { x: W / 2 - 80, y: H - 150, w: 160, h: 16 };
+  platforms.push(sp);
+  cow.y = sp.y - cow.h;
+  cow.plat = sp;
+
+  // платформы выше
+  let y = sp.y;
+  while (y > -220) {
+    y -= 92 + Math.random() * 32;
+    platforms.push(makePlatform(y));
+  }
+
+  // облака
+  for (let i = 0; i < 9; i++) {
+    clouds.push({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      s: 0.45 + Math.random() * 0.9,
+      sp: 0.25 + Math.random() * 0.55
+    });
+  }
+}
+
+/* ================= ЛОГИКА ================= */
+function ensurePlatforms() {
+  let top = Infinity;
+  for (let i = 0; i < platforms.length; i++) {
+    if (platforms[i].y < top) top = platforms[i].y;
+  }
+  let guard = 0;
+  while (top > 40 && guard++ < 20) {
+    top -= 92 + Math.random() * 32;
+    platforms.push(makePlatform(top));
+  }
+}
+
+function update() {
+  tick++;
+
+  // облака двигаются всегда
+  for (let i = 0; i < clouds.length; i++) {
+    const c = clouds[i];
+    c.y += c.sp * (state === 'playing' ? 1.6 : 1);
+    if (c.y > H + 70) {
+      c.y = -70;
+      c.x = Math.random() * W;
+    }
+  }
+
+  if (state === 'over') {
+    cow.vy += GRAV;
+    cow.y += cow.vy;
+    cow.animPhase += 0.2;
+    if (shakeT > 0) shakeT--;
+    return;
+  }
+
+  if (state !== 'playing') {
+    if (shakeT > 0) shakeT--;
+    return;
+  }
+
+  /* --- скорость прокрутки растёт --- */
+  scrollSpeed = 1.0 + Math.min(2.1, tick * 0.0017);
+
+  /* --- платформы едут вниз --- */
+  for (let i = 0; i < platforms.length; i++) {
+    platforms[i].y += scrollSpeed;
+  }
+  ensurePlatforms();
+
+  /* --- управление по горизонтали --- */
+  // клавиатура — обычный режим, палец — плавное руление от центра экрана
+  let steer = 0;
+  if (keys['ArrowLeft']  || keys['KeyA']) steer -= 1;
+  if (keys['ArrowRight'] || keys['KeyD']) steer += 1;
+  if (touchActive) steer = touchAim;
+
+  if (steer !== 0) {
+    cow.vx += ACC * steer;
+    if (steer < 0) cow.face = -1;
+    if (steer > 0) cow.face =  1;
+  } else {
+    cow.vx *= FRICT;
+  }
+  if (Math.abs(cow.vx) < 0.06) cow.vx = 0;
+
+  cow.vx = Math.max(-MAXVX, Math.min(MAXVX, cow.vx));
+  cow.x += cow.vx;
+
+  if (cow.x < 0)               { cow.x = 0;         cow.vx = 0; }
+  if (cow.x + cow.w > W)       { cow.x = W - cow.w; cow.vx = 0; }
+
+  /* --- прыжок --- */
+  if (jumpQueued) {
+    jumpQueued = false;
+    if (cow.plat) {
+      cow.vy = JUMP;
+      cow.plat = null;
+    }
+  }
+
+  /* --- вертикальная физика --- */
+  if (cow.plat) {
+    cow.y = cow.plat.y - cow.h;
+    cow.vy = 0;
+
+    // сошёл с платформы сбоку?
+    if (cow.x + cow.w < cow.plat.x + 6 || cow.x > cow.plat.x + cow.plat.w - 6) {
+      cow.plat = null;
+    }
+  } else {
+    const prevY = cow.y;
+    cow.vy += GRAV;
+    if (cow.vy > MAXFALL) cow.vy = MAXFALL;
+    cow.y += cow.vy;
+
+    if (cow.vy > 0) {
+      const feetPrev = prevY + cow.h;
+      const feet     = cow.y + cow.h;
+
+      for (let i = 0; i < platforms.length; i++) {
+        const p = platforms[i];
+        if (cow.x + cow.w - 6 > p.x && cow.x + 6 < p.x + p.w) {
+          if (feetPrev <= p.y + 3 && feet >= p.y) {
+            cow.y = p.y - cow.h;
+            cow.vy = 0;
+            cow.plat = p;
+            score++;
+            shakeT = Math.min(shakeT + 2, 5);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /* --- анимация --- */
+  cow.animPhase += 0.14 + Math.abs(cow.vx) * 0.05;
+
+  cow.blinkT--;
+  if (cow.blinkT <= 0) { cow.blink = 1; cow.blinkT = 80 + Math.random() * 170; }
+  if (cow.blink > 0) cow.blink = Math.max(0, cow.blink - 0.19);
+
+  /* --- GAME OVER --- */
+  if (cow.y > H + 30) {
+    gameOver();
+    return;
+  }
+
+  // чистка
+  platforms = platforms.filter(p => p.y < H + 90);
+
+  if (shakeT > 0) shakeT--;
+}
+
+function gameOver() {
+  state = 'over';
+  best = Math.max(best, score);
+  shakeT = 14;
+  cow.plat = null;
+  cow.vy = -5;
+}
+
+/* ================= ОТРИСОВКА ================= */
+const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+skyGrad.addColorStop(0,    '#79d2ff');
+skyGrad.addColorStop(0.42, '#bde9ff');
+skyGrad.addColorStop(0.78, '#dff5e6');
+skyGrad.addColorStop(1,    '#eefad6');
+
+function drawCloud(x, y, s) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 18, 0, Math.PI * 2);
+  ctx.arc(18, 5, 14, 0, Math.PI * 2);
+  ctx.arc(-16, 6, 13, 0, Math.PI * 2);
+  ctx.arc(4, -11, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPlatform(p) {
+  ctx.save();
+
+  ctx.beginPath();
+  ctx.roundRect(p.x, p.y, p.w, p.h, 8);
+
+  const g = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+  g.addColorStop(0,   '#a4ef74');
+  g.addColorStop(0.5, '#6cd54b');
+  g.addColorStop(1,   '#3da52e');
+
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = '#2c7a22';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // блик
+  ctx.beginPath();
+  ctx.roundRect(p.x + 5, p.y + 3.5, p.w - 10, 4, 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.42)';
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawCow() {
+  const c = cow;
+  const t = c.animPhase;
+  const air = !c.plat;
+  const moving = Math.abs(c.vx) > 0.35;
+
+  const OUT   = '#2b2b2b';
+  const WHITE = '#fdfcf8';
+
+  ctx.save();
+  ctx.translate(c.x + c.w / 2, c.y + c.h / 2);
+
+  if (c.face < 0) ctx.scale(-1, 1);
+
+  ctx.translate(0, 4);
+  if (!air) ctx.translate(0, Math.sin(t * 2.2) * 1.4);
+
+  ctx.lineJoin = 'round';
+  ctx.lineCap  = 'round';
+
+  /* ---------- хвост ---------- */
+  const tw = Math.sin(t * 5) * 4;
+  ctx.beginPath();
+  ctx.moveTo(-19, -3);
+  ctx.quadraticCurveTo(-30, -6 + tw, -30, 6 + tw);
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(-30, 8 + tw, 3.6, 0, Math.PI * 2);
+  ctx.fillStyle = OUT;
+  ctx.fill();
+
+  /* ---------- ноги ---------- */
+  const legs = [[-14, 0], [-6, 1], [7, 1], [14, 0]];
+  for (let i = 0; i < legs.length; i++) {
+    const lx = legs[i][0], ph = legs[i][1];
+    let dx = 0;
+    if (air)        dx = lx < 0 ? 5 : -5;
+    else if (moving) dx = Math.sin(t * 4 + ph * Math.PI) * 5;
+
+    ctx.beginPath();
+    ctx.roundRect(lx + dx - 3.2, 7, 6.4, 11, 3.2);
+    ctx.fillStyle = WHITE;
+    ctx.fill();
+    ctx.strokeStyle = OUT;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.roundRect(lx + dx - 3.2, 13.5, 6.4, 5, 2.5);
+    ctx.fillStyle = OUT;
+    ctx.fill();
+  }
+
+  /* ---------- ухо ---------- */
+  ctx.beginPath();
+  ctx.ellipse(4, -16, 6.5, 4.2, -0.6, 0, Math.PI * 2);
+  ctx.fillStyle = WHITE;
+  ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  /* ---------- тело ---------- */
+  ctx.beginPath();
+  ctx.ellipse(-1, 1, 21, 14.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = WHITE;
+  ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  /* ---------- пятна ---------- */
+  ctx.fillStyle = OUT;
+  ctx.beginPath();
+  ctx.ellipse(-9, -4, 7.5, 5.2, 0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(3, 7, 5.5, 3.8, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(-16, 6, 4, 3, 0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  /* ---------- колокольчик ---------- */
+  ctx.beginPath();
+  ctx.ellipse(7, 6, 4.2, 5.2, 0.15, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffcf33';
+  ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(7, 9.5, 1.4, 0, Math.PI * 2);
+  ctx.fillStyle = OUT;
+  ctx.fill();
+
+  /* ---------- голова ---------- */
+  ctx.beginPath();
+  ctx.ellipse(16, -10, 11.5, 10.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = WHITE;
+  ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  /* ---------- рожки ---------- */
+  ctx.fillStyle = '#f3e2b0';
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+  ctx.moveTo(11, -19);
+  ctx.lineTo(12.5, -28);
+  ctx.lineTo(17, -20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(20, -20);
+  ctx.lineTo(23, -28);
+  ctx.lineTo(25, -18);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  /* ---------- глаз ---------- */
+  ctx.beginPath();
+  ctx.ellipse(19.5, -12, 2.9, 2.9 * (1 - c.blink * 0.85), 0, 0, Math.PI * 2);
+  ctx.fillStyle = OUT;
+  ctx.fill();
+
+  if (c.blink < 0.5) {
+    ctx.beginPath();
+    ctx.arc(20.5, -13, 1.05, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+  }
+
+  /* ---------- румянец ---------- */
+  ctx.beginPath();
+  ctx.ellipse(12, -6, 3.6, 2.6, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,140,165,0.55)';
+  ctx.fill();
+
+  /* ---------- морда ---------- */
+  ctx.beginPath();
+  ctx.ellipse(24.5, -4.5, 7, 5.5, 0.12, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffb3c6';
+  ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // ноздри
+  ctx.fillStyle = '#c9627f';
+  ctx.beginPath();
+  ctx.ellipse(22.5, -4.5, 1.3, 1.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(26.5, -4.5, 1.3, 1.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/* ---------- HUD ---------- */
+function drawHUD() {
+  if (state === 'ready') return;
+
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = 'bold 22px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillText('Счёт: ' + score, 20, 22);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('Счёт: ' + score, 18, 20);
+  ctx.restore();
+}
+
+/* ---------- Кнопка ---------- */
+function drawButton(label, cy, t) {
+  const pulse = 1 + Math.sin(t * 0.09) * 0.045;
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(pulse, pulse);
+
+  ctx.beginPath();
+  ctx.roundRect(-105, -32, 210, 64, 32);
+  ctx.fillStyle = '#ffd93d';
+  ctx.fill();
+  ctx.strokeStyle = '#c9a227';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.roundRect(-97, -26, 194, 22, 11);
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fill();
+
+  ctx.fillStyle = '#3a2a00';
+  ctx.font = 'bold 26px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, 3);
+
+  ctx.restore();
+}
+
+/* ---------- Экраны ---------- */
+function drawReady() {
+  ctx.save();
+
+  ctx.fillStyle = 'rgba(8, 22, 38, 0.45)';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // тень + текст заголовка
+  ctx.font = 'bold 40px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillText('КОРОВА-ПРЫГУН', W / 2 + 3, H / 2 - 157);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('КОРОВА-ПРЫГУН', W / 2, H / 2 - 160);
+
+  ctx.font = '20px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+
+  ctx.fillText('Прыжок — по нажатию, палец ведёт курс', W / 2, H / 2 - 78);
+  ctx.fillText('у центра — летит прямо, к краю — сильнее в сторону', W / 2, H / 2 - 44);
+
+  ctx.font = '15px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.fillText('Чуть подвёл палец — чуть подрулила; отпустил — руление кончилось', W / 2, H / 2 - 10);
+
+  ctx.font = '17px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillStyle = 'rgba(255,220,120,0.95)';
+  ctx.fillText('Платформы уезжают вниз —', W / 2, H / 2 + 6);
+  ctx.fillText('успей прыгать вверх!', W / 2, H / 2 + 30);
+
+  drawButton('НАЧАТЬ', H / 2 + 130, tick);
+
+  ctx.restore();
+}
+
+function drawOver() {
+  ctx.save();
+
+  ctx.fillStyle = 'rgba(8, 22, 38, 0.62)';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.font = 'bold 52px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillText('GAME OVER', W / 2 + 3, H / 2 - 147);
+  ctx.fillStyle = '#ff4d6d';
+  ctx.fillText('GAME OVER', W / 2, H / 2 - 150);
+
+  ctx.font = 'bold 32px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('Счёт: ' + score, W / 2, H / 2 - 66);
+
+  ctx.font = '22px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.fillText('Рекорд: ' + best, W / 2, H / 2 - 20);
+
+  drawButton('ЕЩЁ РАЗ', H / 2 + 90, tick);
+
+  ctx.restore();
+}
+
+function render() {
+  ctx.save();
+
+  if (shakeT > 0) {
+    ctx.translate((Math.random() - 0.5) * shakeT, (Math.random() - 0.5) * shakeT);
+  }
+
+  // небо
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(-20, -20, W + 40, H + 40);
+
+  // облака
+  for (let i = 0; i < clouds.length; i++) {
+    const c = clouds[i];
+    drawCloud(c.x, c.y, c.s);
+  }
+
+  // опасная зона внизу
+  const dg = ctx.createLinearGradient(0, H - 90, 0, H);
+  dg.addColorStop(0, 'rgba(255, 60, 90, 0)');
+  dg.addColorStop(1, 'rgba(255, 60, 90, 0.28)');
+  ctx.fillStyle = dg;
+  ctx.fillRect(0, H - 90, W, 90);
+
+  // платформы
+  for (let i = 0; i < platforms.length; i++) {
+    drawPlatform(platforms[i]);
+  }
+
+  // коровка
+  drawCow();
+
+  ctx.restore();
+
+  drawHUD();
+
+  if (state === 'ready') drawReady();
+  if (state === 'over')  drawOver();
+}
+
+/* ================= ВВОД ================= */
+function action() {
+  if (state === 'ready' || state === 'over') {
+    init();
+    state = 'playing';
+    jumpQueued = false;
+  }
+}
+
+const PREVENT = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'];
+
+window.addEventListener('keydown', (e) => {
+  if (PREVENT.indexOf(e.code) !== -1) e.preventDefault();
+
+  keys[e.code] = true;
+
+  if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
+    jumpQueued = true;
+  }
+
+  if (e.code === 'Enter' || e.code === 'Space') {
+    if (state !== 'playing') action();
+  }
+}, { passive: false });
+
+window.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+});
+
+// отклонение пальца от центра: -1 у левого края, 0 в центре, 1 у правого
+function pointerAim(clientX) {
+  const r = canvas.getBoundingClientRect();
+  const x = (clientX - r.left) * (W / r.width);
+  const a = (x - W / 2) / (W / 2);
+  return Math.max(-1, Math.min(1, a));
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+
+  if (state === 'ready' || state === 'over') {
+    action();
+    return;
+  }
+
+  // нажал — прыжок; пока палец на экране — корова плавно рулит за ним
+  touchActive = true;
+  touchAim = pointerAim(e.clientX);
+  jumpQueued = true;
+}, { passive: false });
+
+window.addEventListener('pointermove', (e) => {
+  if (touchActive && state === 'playing') {
+    touchAim = pointerAim(e.clientX);
+  }
+}, { passive: false });
+
+// палец отпущен — руление прекращается
+function endTouch() {
+  touchActive = false;
+  touchAim = 0;
+}
+window.addEventListener('pointerup', endTouch);
+window.addEventListener('pointercancel', endTouch);
+
+window.addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  touchDir = 0;
+});
+
+/* ================= ЦИКЛ ================= */
+let lastTime = 0;
+let accumulator = 0;
+const STEP = 1000 / 60;
+
+function loop(now) {
+  requestAnimationFrame(loop);
+
+  if (!lastTime) lastTime = now;
+  let dt = now - lastTime;
+  lastTime = now;
+  if (dt > 120) dt = 120;
+
+  accumulator += dt;
+  let steps = 0;
+  while (accumulator >= STEP && steps < 5) {
+    update();
+    accumulator -= STEP;
+    steps++;
+  }
+
+  render();
+}
+
+/* ================= СТАРТ ================= */
+init();
+state = 'ready';
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
