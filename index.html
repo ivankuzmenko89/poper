@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Игры</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(160deg, #1b1b20 0%, #2a2a38 100%);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .menu { text-align: center; padding: 24px; width: 100%; }
+  h1 { color: #ffd166; letter-spacing: 5px; font-size: 34px; text-shadow: 0 0 18px rgba(255,209,102,.35); }
+  p.sub { color: #8a8a9c; font-size: 13px; margin: 6px 0 30px; }
+  a.game {
+    display: block; margin: 16px auto; max-width: 340px;
+    padding: 22px 16px; border-radius: 16px;
+    text-decoration: none; font-weight: 800; font-size: 21px; letter-spacing: 1px;
+    transition: transform .15s ease;
+  }
+  a.game:active { transform: scale(0.97); }
+  a.game:hover { transform: scale(1.03); }
+  .poper { background: #ffd166; color: #14140f; box-shadow: 0 6px 22px rgba(255,209,102,.25); }
+  .cow   { background: #b6ff4d; color: #10140a; box-shadow: 0 6px 22px rgba(182,255,77,.22); }
+  .emoji { display: block; font-size: 42px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+  <div class="menu">
+    <h1>ИГРЫ</h1>
+    <p class="sub">Выбирай и запускай</p>
+    <a class="game poper" href="poper.html"><span class="emoji">🐶</span>ПОПЕР</a>
+    <a class="game cow" href="cow.html"><span class="emoji">🐄</span>КОРОВА-ПРЫГУН</a>
+  </div>
+</body>
+</html>
